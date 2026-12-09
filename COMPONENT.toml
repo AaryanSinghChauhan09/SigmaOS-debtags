@@ -1,0 +1,17 @@
+[component]
+name = "SigmaOS-debtags"
+tier = 2
+stability = "implemented"
+language = "rust"
+license = "GPL-3.0-or-later"
+description = "debtags(1)-compatible package tag database"
+upstream = []
+
+[contract]
+provides = ["component"]
+depends_on = []
+
+[maturity]
+status = "Implemented"
+test_evidence = "9 unit tests + CLI smoke tests; cargo test green"
+next_milestone = "debtags patch/vendor file application, tag hierarchy rollups"

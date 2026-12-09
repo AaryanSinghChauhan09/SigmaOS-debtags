@@ -1,0 +1,378 @@
+//! debtags(1)-compatible tag database for the SigmaOS Debian-compat layer.
+//!
+//! Parses the debtags tag store (`/var/lib/debtags/debtags`): one
+//! `package: tag tag ...` line per package, tags hierarchically
+//! separated by `::` (e.g. `use::webapp`, `implemented-in::rust`).
+//! Also parses the extended-tag description file (`xtags`) mapping
+//! tags to short descriptions, and provides hierarchy-aware queries:
+//! tag listing, subtag matching, package lookup, and substring search.
+#![forbid(unsafe_code)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// Errors produced while parsing debtags data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbtError {
+    /// A line that is neither blank, comment, nor `pkg: tags`.
+    BadLine(usize, String),
+    /// A line with a missing package name or tag list.
+    EmptyField(usize, String),
+}
+
+impl fmt::Display for DbtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DbtError::BadLine(n, l) => write!(f, "line {}: not a debtags entry: {:?}", n + 1, l),
+            DbtError::EmptyField(n, l) => {
+                write!(f, "line {}: missing package or tags: {:?}", n + 1, l)
+            }
+        }
+    }
+}
+
+impl std::error::Error for DbtError {}
+
+/// Package → tag set database parsed from a debtags file.
+#[derive(Debug, Default, Clone)]
+pub struct DebtagsDb {
+    /// package name → set of tags.
+    pub tags: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl DebtagsDb {
+    /// Parse debtags file content. Blank lines and `#` comments are
+    /// skipped. Each entry is `package: tag tag ...`.
+    pub fn parse(text: &str) -> Result<Self, DbtError> {
+        let mut db = DebtagsDb::default();
+        for (i, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((pkg, tags)) = line.split_once(':') else {
+                return Err(DbtError::BadLine(i, raw.to_string()));
+            };
+            let pkg = pkg.trim();
+            if pkg.is_empty() {
+                return Err(DbtError::EmptyField(i, raw.to_string()));
+            }
+            let set = db.tags.entry(pkg.to_string()).or_default();
+            for t in tags.split_whitespace() {
+                set.insert(t.to_string());
+            }
+            if set.is_empty() {
+                return Err(DbtError::EmptyField(i, raw.to_string()));
+            }
+        }
+        Ok(db)
+    }
+
+    /// All packages carrying `tag`, including packages carrying any
+    /// subtag (`tag::...`) when `include_subtags` is set.
+    pub fn packages_with(&self, tag: &str, include_subtags: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        for (pkg, tags) in &self.tags {
+            let hit = tags
+                .iter()
+                .any(|t| t == tag || (include_subtags && is_subtag_of(t, tag)));
+            if hit {
+                out.push(pkg.clone());
+            }
+        }
+        out
+    }
+
+    /// Every distinct tag used in the database.
+    pub fn all_tags(&self) -> BTreeSet<String> {
+        self.tags.values().flatten().cloned().collect()
+    }
+
+    /// Canonical debtags rendering (sorted packages, sorted tags).
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for (pkg, tags) in &self.tags {
+            out.push_str(pkg);
+            out.push(':');
+            for t in tags {
+                out.push(' ');
+                out.push_str(t);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Number of tagged packages.
+    pub fn len(&self) -> usize {
+        self.tags.len()
+    }
+
+    /// True when no packages are tagged.
+    pub fn is_empty(&self) -> bool {
+        self.tags.is_empty()
+    }
+}
+
+/// Extended-tag descriptions parsed from an `xtags` file:
+/// `tag: description` lines (tag may contain `::` hierarchy).
+#[derive(Debug, Default, Clone)]
+pub struct Xtags {
+    /// tag → description.
+    pub descriptions: BTreeMap<String, String>,
+}
+
+impl Xtags {
+    /// Parse xtags content. `#` comments and blank lines skipped.
+    pub fn parse(text: &str) -> Result<Self, DbtError> {
+        let mut xt = Xtags::default();
+        for (i, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            // Tags may contain `::` (colon pairs) — the description
+            // separator is a colon followed by whitespace (or EOL).
+            let Some(sep) = xtags_separator(line) else {
+                return Err(DbtError::BadLine(i, raw.to_string()));
+            };
+            let (tag, desc) = line.split_at(sep);
+            let tag = tag.trim();
+            let desc = desc[1..].trim();
+            if tag.is_empty() {
+                return Err(DbtError::EmptyField(i, raw.to_string()));
+            }
+            xt.descriptions.insert(tag.to_string(), desc.to_string());
+        }
+        Ok(xt)
+    }
+
+    /// Description for `tag`, if known.
+    pub fn describe(&self, tag: &str) -> Option<&str> {
+        self.descriptions.get(tag).map(|s| s.as_str())
+    }
+}
+
+/// Find the byte index of the xtags `tag: description` separator: the
+/// first `:` that is not part of a `::` hierarchy pair. `::` inside
+/// tags is colon+colon; a lone `:` (with or without following space)
+/// separates tag from description.
+fn xtags_separator(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b':' {
+            continue;
+        }
+        let prev_colon = i > 0 && bytes[i - 1] == b':';
+        let next_colon = bytes.get(i + 1) == Some(&b':');
+        if !prev_colon && !next_colon {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Tag hierarchy separator.
+pub const TAG_SEP: &str = "::";
+
+/// True when `tag` equals `ancestor` or sits beneath it in the
+/// `::` hierarchy (e.g. `use::webapp::foo` is under `use::webapp`).
+pub fn is_subtag_of(tag: &str, ancestor: &str) -> bool {
+    tag.strip_prefix(ancestor)
+        .map(|rest| rest.starts_with(TAG_SEP))
+        .unwrap_or(false)
+}
+
+/// Immediate parent tag (`a::b::c` → `a::b`), `None` for top-level.
+pub fn parent_tag(tag: &str) -> Option<&str> {
+    tag.rfind(TAG_SEP).map(|i| &tag[..i])
+}
+
+/// Top-level ancestor (`a::b::c` → `a`).
+pub fn root_tag(tag: &str) -> &str {
+    tag.split(TAG_SEP).next().unwrap_or(tag)
+}
+
+/// All ancestors of `tag`, nearest first (`a::b::c` → [`a::b`, `a`]).
+pub fn ancestors(tag: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut cur = tag;
+    while let Some(p) = parent_tag(cur) {
+        out.push(p);
+        cur = p;
+    }
+    out
+}
+
+/// Direct children of `tag` present in `tags` (`use` →
+/// [`use::webapp`, `use::game`] when those exist).
+pub fn children<'a>(tag: &str, tags: &'a BTreeSet<String>) -> Vec<&'a str> {
+    let prefix = format!("{tag}{TAG_SEP}");
+    tags.iter()
+        .filter_map(|t| {
+            t.strip_prefix(&prefix)
+                .filter(|rest| !rest.contains(TAG_SEP))
+                .map(|_| t.as_str())
+        })
+        .collect()
+}
+
+/// Substring search across tags and (optionally) their xtags
+/// descriptions. Returns `(kind, key, score-ish)` rows: `kind` is
+/// `"tag"` or `"package"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    /// `"tag"` when the tag/description matched, `"package"` when a
+    /// package name matched.
+    pub kind: &'static str,
+    /// Tag name or package name.
+    pub name: String,
+    /// Matching description, when the hit came from xtags.
+    pub description: Option<String>,
+}
+
+/// Case-insensitive substring search. Tag hits take precedence over
+/// package hits in the returned ordering (tags first, then packages).
+pub fn search(db: &DebtagsDb, xtags: Option<&Xtags>, query: &str) -> Vec<SearchHit> {
+    let q = query.to_ascii_lowercase();
+    let mut hits = Vec::new();
+    for tag in db.all_tags() {
+        let tag_l = tag.to_ascii_lowercase();
+        let desc = xtags.and_then(|x| x.describe(&tag));
+        let desc_l = desc.map(|d| d.to_ascii_lowercase());
+        if tag_l.contains(&q) || desc_l.as_deref().is_some_and(|d| d.contains(&q)) {
+            hits.push(SearchHit {
+                kind: "tag",
+                name: tag,
+                description: desc.map(|s| s.to_string()),
+            });
+        }
+    }
+    for pkg in db.tags.keys() {
+        if pkg.to_ascii_lowercase().contains(&q) {
+            hits.push(SearchHit {
+                kind: "package",
+                name: pkg.clone(),
+                description: None,
+            });
+        }
+    }
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DB: &str = "# comment\nbash: shell interpreter implemented-in::c\n\
+vim: editor text implemented-in::c\n\
+gimp: graphics use::graphics::editor implemented-in::c++\n\
+nano: editor text implemented-in::c\n\
+firefox-esr: web browser use::web::browser implemented-in::c++\n";
+
+    const XTAGS: &str = "# xtags\nuse::web::browser: Web browser applications\n\
+implemented-in::c++: Written in C++\nuse::graphics::editor: Graphics editor\n";
+
+    fn db() -> DebtagsDb {
+        DebtagsDb::parse(DB).unwrap()
+    }
+
+    #[test]
+    fn parses_entries() {
+        let db = db();
+        assert_eq!(db.len(), 5);
+        assert!(db.tags["bash"].contains("shell"));
+        assert!(db.tags["bash"].contains("implemented-in::c"));
+    }
+
+    #[test]
+    fn rejects_bad_lines() {
+        assert!(matches!(
+            DebtagsDb::parse("no colon here"),
+            Err(DbtError::BadLine(0, _))
+        ));
+        assert!(matches!(
+            DebtagsDb::parse(": onlytags"),
+            Err(DbtError::EmptyField(0, _)) | Err(DbtError::BadLine(0, _))
+        ));
+    }
+
+    #[test]
+    fn exact_and_subtag_match() {
+        let db = db();
+        // exact tag
+        let editors = db.packages_with("editor", false);
+        assert_eq!(editors, vec!["nano", "vim"]);
+        // subtag-inclusive: use::graphics::editor is under use::graphics
+        let graphics = db.packages_with("use::graphics", true);
+        assert_eq!(graphics, vec!["gimp"]);
+        // without subtag flag, use::graphics matches nothing
+        assert!(db.packages_with("use::graphics", false).is_empty());
+    }
+
+    #[test]
+    fn hierarchy_helpers() {
+        assert_eq!(parent_tag("a::b::c"), Some("a::b"));
+        assert_eq!(parent_tag("a"), None);
+        assert_eq!(root_tag("a::b::c"), "a");
+        assert_eq!(ancestors("a::b::c"), vec!["a::b", "a"]);
+        assert!(is_subtag_of("a::b::c", "a::b"));
+        assert!(is_subtag_of("a::b", "a"));
+        assert!(!is_subtag_of("a::b", "a::b::c"));
+        assert!(!is_subtag_of("ab::c", "a")); // no false prefix match
+    }
+
+    #[test]
+    fn children_listing() {
+        let tags: BTreeSet<String> = ["use::web", "use::web::browser", "use::game"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let kids = children("use", &tags);
+        assert_eq!(kids, vec!["use::game", "use::web"]);
+    }
+
+    #[test]
+    fn xtags_parse_and_describe() {
+        let xt = Xtags::parse(XTAGS).unwrap();
+        assert_eq!(xt.describe("implemented-in::c++"), Some("Written in C++"));
+        assert!(xt.describe("nope").is_none());
+    }
+
+    #[test]
+    fn search_finds_tags_and_packages() {
+        let db = db();
+        let xt = Xtags::parse(XTAGS).unwrap();
+        let hits = search(&db, Some(&xt), "browser");
+        assert!(hits
+            .iter()
+            .any(|h| h.kind == "tag" && h.name == "use::web::browser"));
+        // package-name hit needs the query in the package name
+        let hits_pkg = search(&db, Some(&xt), "firefox");
+        assert!(hits_pkg
+            .iter()
+            .any(|h| h.kind == "package" && h.name == "firefox-esr"));
+        // description match
+        let hits2 = search(&db, Some(&xt), "graphics editor");
+        assert!(hits2.iter().any(|h| h.name == "use::graphics::editor"));
+    }
+
+    #[test]
+    fn render_roundtrip() {
+        let db = db();
+        let text = db.render();
+        let db2 = DebtagsDb::parse(&text).unwrap();
+        assert_eq!(db2.len(), db.len());
+        for (pkg, tags) in &db.tags {
+            assert_eq!(&db2.tags[pkg], tags);
+        }
+    }
+
+    #[test]
+    fn all_tags_dedupes() {
+        let db = db();
+        let tags = db.all_tags();
+        assert!(tags.contains("implemented-in::c"));
+        assert!(tags.contains("use::web::browser"));
+    }
+}

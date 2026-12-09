@@ -1,0 +1,31 @@
+# AGENTS.md — SigmaOS-debtags
+
+## Build & Test
+
+```sh
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+## Rules
+
+- No unsafe code (`#![forbid(unsafe_code)]`).
+- No hardcoded secrets — env vars or secret manager only.
+- GPL-3.0-or-later. SigmaOS identity only; no upstream project references.
+- Single `main` branch; feature branches only for work needing tests.
+- Tests follow AAA pattern.
+- Component manifest: `COMPONENT.toml`. Interconnect: `tools-sigmaos.sh`.
+- NO DEMO & NO STUB — real working code only.
+
+## Component notes
+
+- `debtags`-compatible tag store: `package: tag tag ...` stanza parser
+  (`/var/lib/debtags/debtags`), `xtags` description file
+  (`tag: description`), `::` tag hierarchy (`parent_tag`, `ancestors`,
+  `children`, `is_subtag_of`, `root_tag`), `packages_with` exact +
+  subtag-inclusive lookup, `all_tags`, canonical `render` round-trip,
+  case-insensitive `search` over tags/descriptions/package names.
+- CLI: `tag ls [PREFIX]`, `tag show TAG` (`--no-subtags`), `search`,
+  `dump`, `stats`; `--debtags`/`--xtags` file overrides.
