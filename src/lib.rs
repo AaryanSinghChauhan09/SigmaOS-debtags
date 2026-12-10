@@ -112,6 +112,109 @@ impl DebtagsDb {
     pub fn is_empty(&self) -> bool {
         self.tags.is_empty()
     }
+
+    /// Apply a sequence of `+tag`/`-tag` patch operations to the database.
+    pub fn apply_patch(&mut self, ops: &[TagPatchOp]) {
+        for op in ops {
+            match op {
+                TagPatchOp::Add { package, tag } => {
+                    self.tags
+                        .entry(package.clone())
+                        .or_default()
+                        .insert(tag.clone());
+                }
+                TagPatchOp::Remove { package, tag } => {
+                    if let Some(set) = self.tags.get_mut(package) {
+                        set.remove(tag);
+                        if set.is_empty() {
+                            self.tags.remove(package);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compute rolled-up package counts across the `::` tag hierarchy.
+    /// Each package is counted once per tag and once per ancestor facet.
+    pub fn rollup_counts(&self, prefix: Option<&str>) -> BTreeMap<String, usize> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let norm_prefix = prefix.map(|p| p.trim_end_matches(TAG_SEP));
+        for tags in self.tags.values() {
+            let mut pkg_closure = BTreeSet::new();
+            for tag in tags {
+                pkg_closure.insert(tag.clone());
+                for anc in ancestors(tag) {
+                    pkg_closure.insert(anc.to_string());
+                }
+            }
+            for tag in pkg_closure {
+                if let Some(p) = norm_prefix {
+                    if tag != p && !is_subtag_of(&tag, p) {
+                        continue;
+                    }
+                }
+                *counts.entry(tag).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+}
+
+/// One delta operation from a debtags patch/vendor overlay file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagPatchOp {
+    Add { package: String, tag: String },
+    Remove { package: String, tag: String },
+}
+
+/// Parse a debtags patch file (`package: +tag1, -tag2` or space-separated).
+pub fn parse_tag_patch(text: &str) -> Result<Vec<TagPatchOp>, DbtError> {
+    let mut ops = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((pkg, deltas)) = line.split_once(':') else {
+            return Err(DbtError::BadLine(i, raw.to_string()));
+        };
+        let pkg = pkg.trim();
+        if pkg.is_empty() {
+            return Err(DbtError::EmptyField(i, raw.to_string()));
+        }
+        let mut line_ops = 0usize;
+        for tok in deltas.split(|c: char| c.is_whitespace() || c == ',') {
+            if tok.is_empty() {
+                continue;
+            }
+            if let Some(tag) = tok.strip_prefix('+') {
+                if tag.is_empty() {
+                    return Err(DbtError::EmptyField(i, raw.to_string()));
+                }
+                ops.push(TagPatchOp::Add {
+                    package: pkg.to_string(),
+                    tag: tag.to_string(),
+                });
+                line_ops += 1;
+            } else if let Some(tag) = tok.strip_prefix('-') {
+                if tag.is_empty() {
+                    return Err(DbtError::EmptyField(i, raw.to_string()));
+                }
+                ops.push(TagPatchOp::Remove {
+                    package: pkg.to_string(),
+                    tag: tag.to_string(),
+                });
+                line_ops += 1;
+            } else {
+                return Err(DbtError::BadLine(i, raw.to_string()));
+            }
+        }
+        if line_ops == 0 {
+            return Err(DbtError::EmptyField(i, raw.to_string()));
+        }
+    }
+    Ok(ops)
 }
 
 /// Extended-tag descriptions parsed from an `xtags` file:
@@ -374,5 +477,54 @@ implemented-in::c++: Written in C++\nuse::graphics::editor: Graphics editor\n";
         let tags = db.all_tags();
         assert!(tags.contains("implemented-in::c"));
         assert!(tags.contains("use::web::browser"));
+    }
+
+    #[test]
+    fn patch_application_adds_and_removes_tags_aaa() {
+        // Arrange
+        let mut db = db();
+        let patch = "# vendor override\nvim: +role::program, -editor\nhelix: +use::editing, +implemented-in::rust\n";
+
+        // Act
+        let ops = parse_tag_patch(patch).expect("valid patch");
+        db.apply_patch(&ops);
+
+        // Assert
+        assert_eq!(db.packages_with("editor", false), vec!["nano"]);
+        assert!(db
+            .packages_with("role::program", false)
+            .contains(&"vim".to_string()));
+        assert_eq!(
+            db.packages_with("implemented-in::rust", false),
+            vec!["helix"]
+        );
+    }
+
+    #[test]
+    fn patch_parser_rejects_unprefixed_delta_aaa() {
+        // Arrange
+        let bad = "vim: missing-plus-or-minus\n";
+
+        // Act & Assert
+        assert!(matches!(parse_tag_patch(bad), Err(DbtError::BadLine(0, _))));
+    }
+
+    #[test]
+    fn rollup_counts_aggregate_unique_packages_per_facet_aaa() {
+        // Arrange
+        let mut db = DebtagsDb::default();
+        let ops =
+            parse_tag_patch("a: +use::web::browser, +use::web::client\nb: +use::web::server\n")
+                .unwrap();
+        db.apply_patch(&ops);
+
+        // Act
+        let counts = db.rollup_counts(Some("use"));
+
+        // Assert
+        assert_eq!(counts.get("use"), Some(&2));
+        assert_eq!(counts.get("use::web"), Some(&2));
+        assert_eq!(counts.get("use::web::browser"), Some(&1));
+        assert_eq!(counts.get("use::web::server"), Some(&1));
     }
 }

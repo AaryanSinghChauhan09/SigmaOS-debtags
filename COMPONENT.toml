@@ -13,5 +13,5 @@ depends_on = []
 
 [maturity]
 status = "Implemented"
-test_evidence = "9 unit tests + CLI smoke tests; cargo test green"
-next_milestone = "debtags patch/vendor file application, tag hierarchy rollups"
+test_evidence = "12 unit tests + 4 AAA CLI integration tests (patch/vendor overlay application, tag hierarchy rollups); cargo test, fmt, clippy -D warnings green"
+next_milestone = "Integrate debtags facet queries with SigmaOS-apt-cache and SigmaOS-software-manager"

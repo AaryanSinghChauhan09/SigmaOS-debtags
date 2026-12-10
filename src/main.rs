@@ -7,17 +7,20 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sigmaos_debtags::{is_subtag_of, search, DebtagsDb, Xtags, TAG_SEP};
+use sigmaos_debtags::{is_subtag_of, parse_tag_patch, search, DebtagsDb, Xtags, TAG_SEP};
 
 const USAGE: &str = "usage: debtags [options] <command> [args]\n\
 \x20  tag ls [PREFIX]      list tags, optionally under PREFIX\n\
 \x20  tag show TAG         show packages carrying TAG (incl. subtags)\n\
+\x20  rollup [PREFIX]      show rolled-up package counts across tag hierarchy\n\
+\x20  apply-patch FILE     apply a +tag/-tag patch file and print database\n\
 \x20  search QUERY         search tags, descriptions, and package names\n\
 \x20  dump                 print the canonical debtags database\n\
 \x20  stats                package/tag counts\n\
 \x20options:\n\
 \x20      --debtags=FILE   tag database file (default /var/lib/debtags/debtags)\n\
 \x20      --xtags=FILE     extended-tag descriptions (default /var/lib/debtags/xtags)\n\
+\x20      --patch=FILE     apply vendor/patch overlay before running command\n\
 \x20      --no-subtags     tag show: exact tag matches only\n\
 \x20  -h, --help           this help\n";
 
@@ -27,6 +30,7 @@ const DEFAULT_XTAGS: &str = "/var/lib/debtags/xtags";
 fn main() -> ExitCode {
     let mut debtags_file = PathBuf::from(DEFAULT_DEBTAGS);
     let mut xtags_file = PathBuf::from(DEFAULT_XTAGS);
+    let mut patch_files: Vec<PathBuf> = Vec::new();
     let mut no_subtags = false;
     let mut positional: Vec<String> = Vec::new();
 
@@ -38,6 +42,8 @@ fn main() -> ExitCode {
             debtags_file = PathBuf::from(v);
         } else if let Some(v) = arg.strip_prefix("--xtags=") {
             xtags_file = PathBuf::from(v);
+        } else if let Some(v) = arg.strip_prefix("--patch=") {
+            patch_files.push(PathBuf::from(v));
         } else if arg == "--no-subtags" {
             no_subtags = true;
         } else if arg.starts_with('-') {
@@ -61,13 +67,29 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let db = match DebtagsDb::parse(&db_text) {
+    let mut db = match DebtagsDb::parse(&db_text) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("debtags: {e}");
             return ExitCode::FAILURE;
         }
     };
+    for pfile in &patch_files {
+        let ptext = match fs::read_to_string(pfile) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("debtags: {}: {e}", pfile.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        match parse_tag_patch(&ptext) {
+            Ok(ops) => db.apply_patch(&ops),
+            Err(e) => {
+                eprintln!("debtags: {}: {e}", pfile.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let xtags = fs::read_to_string(&xtags_file)
         .ok()
         .and_then(|t| Xtags::parse(&t).ok());
@@ -89,6 +111,41 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        "rollup" => {
+            let counts = db.rollup_counts(rest.first().map(|s| s.as_str()));
+            if counts.is_empty() {
+                eprintln!("debtags: no tags matched");
+                return ExitCode::FAILURE;
+            }
+            for (tag, count) in counts {
+                println!("{tag}\t{count}");
+            }
+            ExitCode::SUCCESS
+        }
+        "apply-patch" => {
+            let Some(pfile) = rest.first() else {
+                eprintln!("debtags: apply-patch requires a file");
+                return ExitCode::from(2);
+            };
+            let ptext = match fs::read_to_string(pfile) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("debtags: {pfile}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match parse_tag_patch(&ptext) {
+                Ok(ops) => {
+                    db.apply_patch(&ops);
+                    print!("{}", db.render());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("debtags: {pfile}: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "search" => {
             let Some(q) = rest.first() else {
                 eprintln!("debtags: search requires a query");
