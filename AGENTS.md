@@ -29,3 +29,7 @@ cargo fmt --check
   case-insensitive `search` over tags/descriptions/package names.
 - CLI: `tag ls [PREFIX]`, `tag show TAG` (`--no-subtags`), `search`,
   `dump`, `stats`; `--debtags`/`--xtags` file overrides.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-debtags-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
