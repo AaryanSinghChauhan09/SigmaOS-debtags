@@ -1,6 +1,6 @@
 ---
 name: sigmaos-debtags-maintenance
-description: Maintain SigmaOS-debtags (system): debtags(1)-compatible package tag database
+description: "Maintain SigmaOS-debtags (system): debtags(1)-compatible package tag database"
 ---
 
 # SigmaOS-debtags Maintenance & Parity Skill
