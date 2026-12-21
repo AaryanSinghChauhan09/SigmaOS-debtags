@@ -8,7 +8,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-debtags
 - **Description:** debtags(1)-compatible package tag database
-- **Implementation:** Rust crate — 2 source file(s), ~754 LOC
+- **Implementation:** Rust — 3 source file(s), ~859 LOC + 3 shell script(s), ~139 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
 - **Last commit:** docs(contributing): replace stub with fleet-standard guide (2026-12-21)
