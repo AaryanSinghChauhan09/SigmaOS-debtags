@@ -8,7 +8,7 @@ description = "debtags(1)-compatible package tag database"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["debtags", "sigmaos-debtags"]
 depends_on = []
 
 [maturity]
