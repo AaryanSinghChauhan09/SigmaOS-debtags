@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust — 3 source file(s), ~859 LOC + 3 shell script(s), ~139 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs(skill): fill maintenance status fields from STATUS.md (2026-12-21)
-- **Working tree:** clean
+- **Last commit:** docs: refresh STATUS.md what's-next + skill maturity + generated snapshots (2026-12-21)
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
@@ -22,6 +22,15 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** component
 - **Depends on:** —
+
+## What's next
+
+- **Declared maturity:** `Implemented`
+- **Next milestone:** Integrate debtags facet queries with SigmaOS-apt-cache and SigmaOS-software-manager
+- **Test evidence:** 12 unit tests + 4 AAA CLI integration tests (patch/vendor overlay application, tag hierarchy rollups); cargo test, fmt, clippy -D warnings green; tests/build-deb.sh PASS
+- Declared next milestone: Integrate debtags facet queries with SigmaOS-apt-cache and SigmaOS-software-manager
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## AI agent rules for future development
 
