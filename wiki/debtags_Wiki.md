@@ -6,7 +6,7 @@ debtags(1)-compatible package tag database
 
 SigmaOS-debtags is a SigmaOS component. **Language:** rust · **Tier:** 2 · **Stability:** implemented
 
-**Provides:** `component`
+**Provides:** `debtags`, `sigmaos-debtags`
 
 **Depends on:** (none)
 
