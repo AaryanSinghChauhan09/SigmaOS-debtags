@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  component
+- Provides:  `debtags`, `sigmaos-debtags`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 
