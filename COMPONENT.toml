@@ -1,7 +1,7 @@
 [component]
 name = "SigmaOS-debtags"
 tier = 2
-stability = "implemented"
+stability = "beta"
 language = "rust"
 license = "GPL-3.0-or-later"
 description = "debtags(1)-compatible package tag database"
