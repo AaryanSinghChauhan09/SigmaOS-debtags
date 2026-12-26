@@ -159,6 +159,52 @@ impl DebtagsDb {
         }
         counts
     }
+
+    /// Return the tag set for a single package, if present.
+    pub fn tags_for(&self, package: &str) -> Option<&BTreeSet<String>> {
+        self.tags.get(package)
+    }
+
+    /// Return packages sharing at least one tag with `package`, sorted by shared-tag overlap descending.
+    pub fn related(&self, package: &str, limit: usize) -> Vec<(String, usize)> {
+        let Some(target) = self.tags.get(package) else {
+            return Vec::new();
+        };
+        let mut scored: Vec<(String, usize)> = self
+            .tags
+            .iter()
+            .filter(|(pkg, _)| pkg.as_str() != package)
+            .filter_map(|(pkg, tags)| {
+                let overlap = target.intersection(tags).count();
+                if overlap > 0 {
+                    Some((pkg.clone(), overlap))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        scored.truncate(limit);
+        scored
+    }
+
+    /// Validate database tags against well-formedness (`facet::tag`) and optional vocabulary (`xtags`).
+    pub fn check(&self, xtags: Option<&Xtags>) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for (pkg, tags) in &self.tags {
+            for tag in tags {
+                if !tag.contains(TAG_SEP) {
+                    warnings.push(format!("{pkg}: tag '{tag}' missing '::' facet separator"));
+                }
+                if let Some(xt) = xtags {
+                    if !xt.descriptions.contains_key(tag) {
+                        warnings.push(format!("{pkg}: unknown tag '{tag}' not in xtags"));
+                    }
+                }
+            }
+        }
+        warnings
+    }
 }
 
 /// One delta operation from a debtags patch/vendor overlay file.

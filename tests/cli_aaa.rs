@@ -103,3 +103,55 @@ fn missing_debtags_file_exits_nonzero_aaa() {
     // Assert
     assert!(!out.status.success());
 }
+
+#[test]
+fn show_related_check_and_json_work_aaa() {
+    // Arrange
+    let d = fresh_temp_dir("parity");
+    let db = d.join("debtags");
+    fs::write(
+        &db,
+        "vim: use::editing interface::text-mode\nnano: use::editing interface::text-mode\ncurl: protocol::http\n",
+    )
+    .unwrap();
+
+    // Act
+    let show = Command::new(bin_path())
+        .args([
+            format!("--debtags={}", db.display()),
+            "--json".into(),
+            "show".into(),
+            "vim".into(),
+        ])
+        .output()
+        .unwrap();
+    let related = Command::new(bin_path())
+        .args([
+            format!("--debtags={}", db.display()),
+            "--json".into(),
+            "related".into(),
+            "vim".into(),
+        ])
+        .output()
+        .unwrap();
+    let check = Command::new(bin_path())
+        .args([
+            format!("--debtags={}", db.display()),
+            "--json".into(),
+            "check".into(),
+        ])
+        .output()
+        .unwrap();
+    let ver = Command::new(bin_path()).arg("--version").output().unwrap();
+    let _ = fs::remove_dir_all(&d);
+
+    // Assert
+    assert!(show.status.success());
+    assert!(String::from_utf8_lossy(&show.stdout).contains("\"package\":\"vim\""));
+    assert!(related.status.success());
+    assert!(String::from_utf8_lossy(&related.stdout).contains("\"package\":\"nano\""));
+    assert!(check.status.success());
+    assert!(String::from_utf8_lossy(&check.stdout).contains("\"ok\":true"));
+    assert!(ver.status.success());
+    assert!(String::from_utf8_lossy(&ver.stdout).contains("sigmaos-debtags"));
+}
