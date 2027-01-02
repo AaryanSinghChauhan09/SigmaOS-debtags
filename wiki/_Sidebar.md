@@ -2,6 +2,7 @@
 
 - [Home](Home.md)
 - [debtags_Wiki](debtags_Wiki.md) — SigmaOS-debtags Component Wiki
+- [Development-Plan](Development-Plan.md) — SigmaOS-debtags — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-debtags — Regression Matrix
 - [SIGMAOS-DEBTAGS_Wiki](SIGMAOS-DEBTAGS_Wiki.md) — SigmaOS-SigmaOS-debtags Component Wiki
 
